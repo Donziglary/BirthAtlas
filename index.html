@@ -156,8 +156,9 @@
       border-radius: 8px;
       padding: 11px 22px;
       cursor: pointer;
-      transition: color 0.15s, border-color 0.15s, background 0.15s;
+      transition: color 0.15s ease, border-color 0.15s ease, background 0.15s ease, transform 0.15s ease;
     }
+    .tab-btn:active { transform: scale(0.97); }
     .tab-btn:hover { color: var(--text); }
     .tab-btn.active {
       color: #1A1306;
@@ -166,7 +167,14 @@
     }
 
     .tab-panel { display: none; }
-    .tab-panel.active { display: block; }
+    .tab-panel.active {
+      display: block;
+      animation: fadeInPanel 0.35s ease both;
+    }
+    @keyframes fadeInPanel {
+      from { opacity: 0; transform: translateY(6px); }
+      to   { opacity: 1; transform: translateY(0); }
+    }
 
     /* ── Map tab ───────────────────────────────────────────────────── */
     .map-wrapper {
@@ -256,7 +264,10 @@
       padding: 12px 20px;
       cursor: pointer;
       border: 1px solid var(--bdr);
-      transition: opacity 0.15s, border-color 0.15s;
+      transition: opacity 0.15s ease, border-color 0.15s ease, transform 0.15s ease;
+    }
+    .btn:active {
+      transform: scale(0.97);
     }
     .btn-primary {
       background: var(--accent);
@@ -307,15 +318,22 @@
        full scroll of text on desktop. Stacks to a single column on mobile. */
     .results-grid {
       display: grid;
-      grid-template-columns: 1fr;
+      grid-template-columns: minmax(0, 1fr);
       gap: 22px;
     }
     @media (min-width: 820px) {
       .results-grid {
-        grid-template-columns: 1.05fr 0.95fr;
+        grid-template-columns: minmax(0, 1.05fr) minmax(0, 0.95fr);
         align-items: start;
         align-content: start;
       }
+    }
+
+    /* min-width: 0 overrides the browser default of min-width: auto on grid/flex
+       items, which otherwise refuses to shrink below the intrinsic content width
+       of its children (this is what caused the mobile overflow bug). */
+    .results-left {
+      min-width: 0;
     }
 
     .hero-beat {
@@ -355,11 +373,17 @@
       font-size: 15.5px;
       line-height: 1.7;
       color: var(--text);
+      opacity: 0;
+      animation: fadeInUp 0.45s ease both;
+    }
+    @keyframes fadeInUp {
+      from { opacity: 0; transform: translateY(8px); }
+      to   { opacity: 1; transform: translateY(0); }
     }
 
     .metric-grid {
       display: grid;
-      grid-template-columns: repeat(2, 1fr);
+      grid-template-columns: repeat(2, minmax(0, 1fr));
       gap: 10px;
     }
     .metric {
@@ -367,6 +391,8 @@
       border: 1px solid var(--bdr);
       border-radius: 8px;
       padding: 14px 14px;
+      opacity: 0;
+      animation: fadeInUp 0.45s ease both;
       text-align: center;
     }
     .metric-value {
@@ -389,6 +415,7 @@
       padding: 16px;
       align-self: start;
       height: fit-content;
+      min-width: 0;
     }
     .trend-panel-title {
       font-size: 12px;
@@ -428,6 +455,18 @@
     @media (max-width: 600px) {
       .explore-controls { flex-direction: column; }
       .field { min-width: 100%; }
+    }
+
+    /* Respect the OS-level reduced-motion preference: disable decorative
+       animations entirely rather than just shortening them. */
+    @media (prefers-reduced-motion: reduce) {
+      .tab-panel.active, .beat, .metric {
+        animation: none !important;
+        opacity: 1 !important;
+      }
+      .btn, .tab-btn {
+        transition: none !important;
+      }
     }
   </style>
 </head>
@@ -662,11 +701,40 @@
         return beats;
       }
 
+      const prefersReducedMotion = window.matchMedia &&
+        window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+
       function renderHero(record) {
         const hero = document.getElementById("hero-beat");
         hero.innerHTML =
-          '<div class="hero-percent">' + record.BirthProbability + '%</div>' +
+          '<div class="hero-percent" id="hero-percent-value">0%</div>' +
           '<div class="hero-analogy">' + probabilityToAnalogy(record.BirthProbability) + '</div>';
+
+        const valueEl = document.getElementById("hero-percent-value");
+        const target = record.BirthProbability;
+
+        if (prefersReducedMotion) {
+          valueEl.textContent = target + "%";
+          return;
+        }
+
+        // Ease-out count-up from 0 to the final percentage, matching the kind
+        // of understated numeric reveal used in Apple product pages.
+        const duration = 700;
+        const start = performance.now();
+
+        function tick(now) {
+          const elapsed = Math.min((now - start) / duration, 1);
+          const eased = 1 - Math.pow(1 - elapsed, 3);
+          const current = (target * eased).toFixed(3);
+          valueEl.textContent = current + "%";
+          if (elapsed < 1) {
+            window.requestAnimationFrame(tick);
+          } else {
+            valueEl.textContent = target + "%";
+          }
+        }
+        window.requestAnimationFrame(tick);
       }
 
       function renderHeader(record) {
@@ -686,9 +754,10 @@
           ["HDI rank", record.HDI_Rank !== null && record.HDI_Rank !== undefined ? "#" + record.HDI_Rank : "—"],
         ];
 
-        items.forEach(function (item) {
+        items.forEach(function (item, index) {
           const div = document.createElement("div");
           div.className = "metric";
+          div.style.animationDelay = (0.15 + index * 0.06) + "s";
           div.innerHTML = '<div class="metric-value">' + item[1] + '</div>' +
                            '<div class="metric-label">' + item[0] + '</div>';
           grid.appendChild(div);
@@ -920,9 +989,10 @@
         const beats = buildStory(record);
         const beatsContainer = document.getElementById("story-beats");
         beatsContainer.innerHTML = "";
-        beats.forEach(function (beat) {
+        beats.forEach(function (beat, index) {
           const div = document.createElement("div");
           div.className = "beat";
+          div.style.animationDelay = (0.15 + index * 0.08) + "s";
           div.textContent = beat.text;
           beatsContainer.appendChild(div);
         });
