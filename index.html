@@ -24,7 +24,7 @@
       --bad:    #D85A4A;
       --font:   'Space Grotesk', 'Inter', Arial, sans-serif;
     }
-    html, body { background: var(--bg); color: var(--text); font-family: var(--font); min-height: 100vh; }
+    html, body { background: var(--bg); color: var(--text); font-family: var(--font); min-height: 100vh; overflow-x: hidden; }
 
     body::before {
       content: '';
@@ -247,10 +247,12 @@
     .story-header {
       display: flex;
       align-items: center;
+      flex-wrap: wrap;
       gap: 10px;
       margin-bottom: 18px;
     }
     .story-header .fi {
+      flex-shrink: 0;
       font-size: 28px;
       border-radius: 4px;
       box-shadow: 0 0 0 1px var(--bdr);
@@ -259,6 +261,8 @@
       font-size: 15px;
       font-weight: 600;
       color: #E5ECF5;
+      min-width: 0;
+      overflow-wrap: break-word;
     }
 
     /* Two-column results layout on wider screens: beats + metrics on the
@@ -684,10 +688,12 @@
         };
 
         const layout = {
+          autosize: true,
           paper_bgcolor: "rgba(0,0,0,0)",
           plot_bgcolor: "rgba(0,0,0,0)",
           font: { color: "#C9D6E2", family: "Space Grotesk, Inter, Arial, sans-serif", size: 12 },
           margin: { l: 48, r: 48, t: 28, b: 36 },
+          height: 380,
           legend: { orientation: "h", y: -0.18 },
           xaxis: { gridcolor: "#1A2A3C", zeroline: false },
           yaxis: { title: "Birth probability (%)", gridcolor: "#1A2A3C", zeroline: false },
@@ -701,12 +707,23 @@
           },
         };
 
+        // On some mobile browsers, Plotly cannot reliably measure the container's
+        // true width at the exact moment newPlot() runs (e.g. right after a tab/
+        // panel becomes visible, before the browser has finished layout). That
+        // mismatch caused the chart to render wider than the screen, pushing the
+        // rest of the page layout sideways. Forcing an explicit resize on the next
+        // animation frame guarantees Plotly re-measures the container once layout
+        // has actually settled, regardless of any timing race on first render.
         Plotly.newPlot(
           "trend-chart",
           [traceProb, traceHdi],
           layout,
           { displayModeBar: false, responsive: true }
-        );
+        ).then(function () {
+          window.requestAnimationFrame(function () {
+            Plotly.Plots.resize("trend-chart");
+          });
+        });
       }
 
       // ── Shareable image card (Canvas API, no external library) ──────
