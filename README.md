@@ -7,6 +7,8 @@
 [![Plotly](https://img.shields.io/badge/Plotly-Interactive%20Visualization-brightgreen.svg)](https://plotly.com)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
 
+🇬🇧 English | 🇮🇷 [فارسی](README.fa.md)
+
 ## 🚀 Live Demo
 
 👉 **https://donziglary.github.io/BirthAtlas/**
