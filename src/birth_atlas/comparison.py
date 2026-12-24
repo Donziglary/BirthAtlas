@@ -1,49 +1,45 @@
-"""Country comparison engine: per-country, per-year statistics.
-
-Given the merged birth-probability + HDI dataset, this module computes the
-values every downstream feature needs: annual HDI rank, global yearly
-averages, and a single-country/year summary combining both.
-"""
+"""Country comparison engine: per-country and per-year statistics."""
 
 from __future__ import annotations
 
 import pandas as pd
 
 
+def format_birth_share_label(births: float, pct: float) -> str:
+    """Format birth share without displaying tiny positive values as 0.000%."""
+    if pd.isna(pct):
+        return "N/A"
+    pct_val = float(pct)
+    births_val = float(births) if pd.notna(births) else 0.0
+    if (pct_val == 0.0 and births_val > 0.0) or (0.0 < pct_val < 0.001):
+        return "< 0.001%"
+    return f"{pct_val:.3f}%"
+
+
 def build_yearly_stats(df: pd.DataFrame) -> tuple[pd.DataFrame, pd.DataFrame]:
-    """Add an annual HDI rank column and compute per-year global averages.
-
-    HDI rank is computed *within each year* rather than across the full
-    dataset, because the number of countries with available HDI data differs
-    from year to year — a global rank across all years would be misleading.
-
-    Parameters
-    ----------
-    df : the merged birth_probability_hdi dataframe (one row per country/year)
-
-    Returns
-    -------
-    (df, yearly_stats) : the input dataframe with an added "HDI_Rank" column,
-        and a separate per-year summary dataframe with columns
-        AvgBirthProbability, AvgHDI, CountriesWithHDI, TotalCountries,
-        TotalBirths.
-    """
-    df = df.copy()
-    df["HDI_Rank"] = df.groupby("Year")["HDI"].rank(ascending=False, method="min")
+    """Add within-year birth and HDI ranks and return per-year aggregates."""
+    out = df.copy()
+    out["BirthRank"] = (
+        out.groupby("Year")["Births"]
+        .rank(ascending=False, method="min")
+        .astype(int)
+    )
+    out["Rank"] = out["BirthRank"]
+    out["HDI_Rank"] = out.groupby("Year")["HDI"].rank(ascending=False, method="min")
 
     yearly_stats = (
-        df.groupby("Year")
+        out.groupby("Year", as_index=False)
         .agg(
             AvgBirthProbability=("BirthProbability", "mean"),
             AvgHDI=("HDI", "mean"),
-            CountriesWithHDI=("HDI", lambda s: s.notna().sum()),
+            CountriesWithHDI=("HDI", lambda s: int(s.notna().sum())),
             TotalCountries=("Country Code", "nunique"),
             TotalBirths=("Births", "sum"),
         )
-        .reset_index()
+        .sort_values("Year")
+        .reset_index(drop=True)
     )
-
-    return df, yearly_stats
+    return out, yearly_stats
 
 
 def get_country_summary(
@@ -52,60 +48,48 @@ def get_country_summary(
     country_code: str,
     year: int,
 ) -> dict:
-    """Return every comparison metric for one country in one year.
+    """Return comparison metrics for a single country and year.
 
-    Parameters
-    ----------
-    df : dataframe returned by build_yearly_stats (must already have HDI_Rank)
-    yearly_stats : the per-year summary dataframe returned by build_yearly_stats
-    country_code : ISO-3 country code, e.g. "IRN"
-    year : calendar year, e.g. 2007
-
-    Returns
-    -------
-    A dictionary with CountryName, CountryCode, Year, BirthProbability,
-    BirthRank, EstimatedBirths, RelativeToGlobalAverage, HDI, HDI_Rank,
-    CountriesWithHigherHDI, CountriesWithLowerHDI, and TotalCountriesThisYear.
-    HDI-related fields are None when HDI data is unavailable for that
-    country/year, rather than raising an error — missing HDI data is a real,
-    expected case in this dataset and every downstream consumer must handle it.
-
-    Raises
-    ------
-    ValueError if no row matches the given country_code/year combination.
+    Raises ValueError if the (country_code, year) pair is absent.
     """
-    row = df[(df["Country Code"] == country_code) & (df["Year"] == year)]
-
-    if row.empty:
+    code = str(country_code).strip().upper()
+    matches = df[(df["Country Code"] == code) & (df["Year"] == year)]
+    if matches.empty:
         raise ValueError(
-            f"No data found for country_code='{country_code}', year={year}. "
-            "Check spelling/ISO code and confirm the year exists in the dataset."
+            f"No data found for country_code='{code}', year={year}. "
+            "Verify the ISO-3 code and ensure the year exists in the dataset."
         )
 
-    row = row.iloc[0]
+    row = matches.iloc[0]
     avg_row = yearly_stats[yearly_stats["Year"] == year].iloc[0]
+
+    raw_pct = float(row["BirthProbability"])
+    births = float(row["Births"])
+    avg_pct = float(avg_row["AvgBirthProbability"])
     has_hdi = pd.notna(row["HDI"])
+    birth_rank = int(row["BirthRank"]) if "BirthRank" in row.index else int(row["Rank"])
 
     summary = {
-        "CountryName": row["Country Name"],
-        "CountryCode": country_code,
-        "Year": year,
-        "BirthProbability": round(float(row["BirthProbability"]), 3),
-        "BirthRank": int(row["Rank"]),
-        "EstimatedBirths": round(float(row["Births"])),
-        "RelativeToGlobalAverage": round(
-            float(row["BirthProbability"]) / avg_row["AvgBirthProbability"], 2
-        ),
+        "CountryName": str(row["Country Name"]),
+        "CountryCode": code,
+        "Year": int(year),
+        "BirthProbability": round(raw_pct, 3) if raw_pct >= 0.001 else round(raw_pct, 6),
+        "BirthShareLabel": format_birth_share_label(births, raw_pct),
+        "BirthRank": birth_rank,
+        "EstimatedBirths": round(births),
+        "RelativeToGlobalAverage": round(raw_pct / avg_pct, 2) if avg_pct > 0 else None,
         "HDI": round(float(row["HDI"]), 3) if has_hdi else None,
         "HDI_Rank": int(row["HDI_Rank"]) if has_hdi else None,
         "CountriesWithHigherHDI": None,
         "CountriesWithLowerHDI": None,
         "TotalCountriesThisYear": int(avg_row["TotalCountries"]),
+        "TotalHDICountries": int(avg_row["CountriesWithHDI"]),
     }
 
     if has_hdi:
-        year_df = df[df["Year"] == year]
-        summary["CountriesWithHigherHDI"] = int((year_df["HDI"] < row["HDI"]).sum())
-        summary["CountriesWithLowerHDI"] = int((year_df["HDI"] > row["HDI"]).sum())
+        year_hdi = df.loc[(df["Year"] == year) & df["HDI"].notna(), "HDI"]
+        country_hdi = float(row["HDI"])
+        summary["CountriesWithHigherHDI"] = int((year_hdi > country_hdi).sum())
+        summary["CountriesWithLowerHDI"] = int((year_hdi < country_hdi).sum())
 
     return summary
